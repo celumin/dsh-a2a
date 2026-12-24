@@ -5,6 +5,7 @@
 > 上游：`https://github.com/zyfgood/dsh-a2a.git`；fork：`https://github.com/celumin/dsh-a2a.git`
 > 当前基线：`@celumin/dsh-a2a@0.6.0`（npm 已发布，tag `v0.6.0`）；下一个交付：待定
 > 验证环境：dsh CLI `0.2.1-rc.2` · `@deepseek-harness-tui/dsh-tui` `0.16.1` · Node `v24.21.0` · Linux
+> 2026-12-24：新增 R10（usage 上报契约，0.9.0 候选，对应 `a2a-fleet` Round 4.15）；补写 R9 条目（v1.0 入站升级，0.7.0 候选，对应 Round 6.5——此前 ROADMAP 已引用 R9 但本文件缺定义）。
 > 最后更新：2026-10-25（第四次修订：R1 经对抗性 review 后重写——v1.0 **响应**适配 + 端点授权算法（同源路径作用域、跨源独立白名单 `clientCardEndpointPatterns`）+ `{id}` 参数修正 + 必要管线；默认版本 v0.3；新增 R7（卡片发现缓存，0.5.0 候选）。第三次修订 2026-10-25：R1 扩为含 v1.0 报文适配。第二次修订 2026-10-24：复核源码后纠正 R1 根因——不是探测顺序，而是客户端 URL 规范化 + method 名写死；`agent.json` 别名整项取消；R5 明确为"把不可重试变成模型可见"。第一次修订依据 `2026-10-23-tui-profile-install-investigation.md`，R2 由"待评估"改为"已验证无需修复"）
 
 ## 状态图例
@@ -175,6 +176,44 @@
 
 ---
 
+### R9：v1.0 入站升级（0.7.0 候选）
+
+- **来源**：`a2a-fleet/docs/ROADMAP.md` Round 6.5；`a2a-fleet/docs/suggestions/fix_roadmap.md` Round 7.5 建议稿。2026-12-24 补写条目——此前本文件缺少 R9 定义，而 ROADMAP 已按 R9 引用。
+- **现状**：0.6.0 已完成出站按协商版本切换（R8），但**入站**仍只按 v0.3 形状解析：`message/send`/`tasks/get`/`tasks/cancel` 固定 method 名与报文形状，v1.0 形状的入站调用（`SendMessage`/`GetTask`/`CancelTask`、ProtoJSON `TASK_STATE_*`、成员判别 part）不被本包服务端理解；卡片只声明单一协议版本。
+- **期望**：
+  - **入站双版本**：v1.0 方法名（`SendMessage`/`GetTask`/`CancelTask`）按 v1.0 形状解析（`{task}`/`{msg}` 包装、`TASK_STATE_*` 状态、part 成员判别）；v0.3 方法名（`message/send`/`tasks/get`/`tasks/cancel`）按 v0.3 形状解析。响应形状按**方法名**分支，与请求协商结果一致。
+  - **卡片双版本**：`supportedInterfaces`（或顶层 `protocolVersions`）同时声明 v1.0 与 v0.3，v1.0 在前。
+  - **版本头**：`A2A-Version` 响应头按所处理方法名对应版本返回。
+  - **非目标**：v1.0 流式（`SendStreamingMessage`）；`ListTasks`/`SubscribeToTask`/`GetExtendedAgentCard`；推送通知；出站协商变更（0.4.0/0.6.0 已完成）；mDNS（0.8.0，R3）。
+- **验收**：
+  1. 以 v1.0 方法名 + ProtoJSON 形状入站调用，任务生命周期与 artifact 可完整走通；以 v0.3 方法名调用，现行为不回归。
+  2. 卡片同时声明 v1.0 与 v0.3 且 v1.0 在前；`A2A-Version` 头与方法名一致。
+  3. 双版本用例进 `tests/`（smoke 或 compat），与既有 81+61 用例合并全绿。
+- **状态**：待实现（0.7.0 候选；排期见 `a2a-fleet/docs/ROADMAP.md` Round 6.5）
+- **前置**：Round 2.7（网关 master 已含 Round 2.6）；R8（0.6.0，出站形状已按版本切换）
+- **备注**：与 R3（mDNS）分开交付——0.7.0 只做 v1.0 入站，mDNS 归 0.8.0（Round 8）； ROADMAP §6"明确不做"表已登记该分工。
+
+---
+
+### R10：usage 上报契约（0.9.0 候选）
+
+- **来源**：`a2a-fleet/docs/ROADMAP.md` Round 4.15（2026-12-24 拍板：usage 上报改造仅限 dsh-a2a）；Round 4.2（编排执行模式定量评估）论文导向下对精确 `total_tokens` 的需求
+- **现状（2026-12-24 查证）**：A2A 线格式（Task/Message/Artifact）无 usage 字段；本包 `src/` 中 token 相关代码均为鉴权 Bearer token。bridge 内 LLM 调用的用量（Chat Completions 响应的 `usage.prompt_tokens`/`completion_tokens`/`total_tokens`）止步于进程内，不随 A2A 响应外传；conductor 投影因此无 token 数据。
+- **期望**：
+  - 服务端在 LLM 调用完成后，把 `usage`（`prompt_tokens`/`completion_tokens`/`total_tokens`，integer）写入 Task/Message 的 metadata 约定键（键名 `usage`）；无 LLM 调用的路径（echo、纯工具模式）不写该键。
+  - client 侧透传响应 metadata，不剥离未知键（保证 conductor 能读到）。
+  - 键名与字段名写入 README 契约小节，供消费端（conductor Round 4.15）逐字段对齐。
+  - **不做**：hermes/pi 栈的改造（它们不上报，conductor 记 null）；编排级/跨步 token 汇总；网关侧聚合。
+- **验收**：
+  1. 真实 LLM 会话返回的 Task metadata 含 `usage` 三字段，数值与 provider 响应的 usage 一致。
+  2. 非 LLM 路径的响应不含 `usage` 键，且不产生解析错误。
+  3. 与 conductor（Round 4.15）联调：投影 `steps[].usage` 与本包上报逐字段一致（黄金对比）；hermes/pi 下游的步骤投影为 null 且编排正常终态。
+- **状态**：待实现（0.9.0 候选）
+- **前置**：无（可与 `a2a-way` Round 4.0 并行开发；Round 4.2 的 token 对比组依赖本轮完成）
+- **备注**：范围限制（仅 dsh-a2a 上报）是 2026-12-24 的拍板决定；论文实验的 Threats to Validity 须声明 token 数据仅覆盖 dsh-a2a 栈的下游 agent。
+
+---
+
 ## 后续需求
 
 新增需求按 R9、R10…… 追加，保持“来源 / 现状 / 期望 / 验收 / 状态 / 前置 / 备注”字段。
@@ -193,6 +232,8 @@
 | R6     | Round 2.5（立即可做部分） | 名字一致性文档，与 R4 一起做                  |
 | R7     | —（0.5.0 候选）           | 卡片发现的短 TTL 缓存；0.4.0 明确不做         |
 | R8     | Round 2.6（已完成，0.6.0） | 出站报文按版本切换；矩阵 18 真实联调已完成    |
+| R9     | Round 6.5（0.7.0 候选）    | v1.0 入站升级；依赖 Round 2.7 前置            |
+| R10    | Round 4.15                 | usage 上报契约（0.9.0 候选）；Round 4.2 精确 token 对比的前置 |
 
 > 0.5.0（服务端 v1.0 别名）与 0.6.0（R8）在 `a2a-fleet/docs/ROADMAP.md` 中归入 Round 2.6。
 
